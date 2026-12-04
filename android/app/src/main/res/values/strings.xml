@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">RideFilter</string>
+    <string name="accessibility_service_description">Watches Rapido Captain, Ola Partner, Porter, and Uber Driver ride cards and auto-accepts orders matching your fare, distance, and Go Areas filters.</string>
+</resources>

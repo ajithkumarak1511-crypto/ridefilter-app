@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RideFilter</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --card: #1c1c1a;
+      --card-border: #2c2a24;
+      --amber: #f5b727;
+      --amber-dark: #3b2f10;
+      --text: #f4f4f2;
+      --muted: #9e9d95;
+      --input-bg: #151513;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding-bottom: 78px; }
+    .screen { display: none; padding: 16px; max-width: 480px; margin: 0 auto; }
+    .screen.active { display: block; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .brand { font-size: 24px; font-weight: 800; color: var(--amber); }
+    .title { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+    .subtitle { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+    .switch-wrap { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .switch { position: relative; width: 46px; height: 26px; display: inline-block; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; inset: 0; background: #333; border-radius: 999px; cursor: pointer; transition: .2s; }
+    .slider:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+    input:checked + .slider { background: var(--amber); }
+    input:checked + .slider:before { transform: translateX(20px); background: #121212; }
+    .status-pill { background: var(--amber-dark); color: var(--amber); border: 1px solid #6d5316; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; display: inline-block; margin-bottom: 16px; }
+    .card { background: var(--card); border: 1px solid var(--card-border); border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+    .card-highlight { border-color: var(--amber); }
+    .label-cap { font-size: 11px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; margin-bottom: 8px; font-weight: 700; }
+    .fare-big { font-size: 32px; font-weight: 800; color: var(--amber); margin: 4px 0; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+    .field-label { font-size: 12px; color: var(--muted); margin-bottom: 5px; display: block; }
+    input[type="number"], input[type="text"] {
+      width: 100%; background: var(--input-bg); color: var(--text);
+      border: 1px solid #35332b; border-radius: 10px; padding: 10px; font-size: 15px;
+    }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .btn-primary {
+      width: 100%; background: var(--amber); color: #121212; border: none;
+      border-radius: 12px; padding: 13px; font-size: 15px; font-weight: 800; cursor: pointer; margin-top: 6px;
+    }
+    .btn-add {
+      background: var(--amber); color: #121212; border: none; border-radius: 10px;
+      padding: 0 16px; font-weight: 700; cursor: pointer;
+    }
+    .add-row { display: flex; gap: 8px; }
+    .app-row, .area-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 0; border-bottom: 1px solid #262520;
+    }
+    .app-row:last-child, .area-row:last-child { border-bottom: none; }
+    .area-left { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+    .del-btn { background: transparent; color: var(--muted); border: none; font-size: 16px; cursor: pointer; padding: 4px 8px; }
+    .kv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; font-size: 13px; }
+    .nav {
+      position: fixed; bottom: 0; left: 0; right: 0; background: #161614;
+      border-top: 1px solid #292822; display: grid; grid-template-columns: repeat(4, 1fr);
+      padding: 8px 0; z-index: 10;
+    }
+    .nav button {
+      background: none; border: none; color: var(--muted); font-size: 12px;
+      display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
+    }
+    .nav button.active { color: var(--amber); font-weight: 700; }
+    .toast {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+      background: var(--amber); color: #121212; padding: 8px 16px; border-radius: 999px;
+      font-size: 13px; font-weight: 700; display: none; z-index: 20;
+    }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast">Saved</div>
+
+  <section id="screen-home" class="screen active">
+    <div class="header">
+      <div class="brand">RideFilter</div>
+      <div class="switch-wrap">
+        <span>Auto Accept</span>
+        <label class="switch">
+          <input id="autoAcceptToggle" type="checkbox" checked onchange="toggleAutoAccept()" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <div id="statusPill" class="status-pill">Running — watching for orders</div>
+
+    <div class="card card-highlight">
+      <div class="label-cap">INCOMING ORDER</div>
+      <div class="fare-big" id="sampleFare">₹95</div>
+      <div id="sampleMeta" style="font-size:14px; color:#d8d7cf;">Pickup 1.2 km · Drop 4.8 km · Anna Nagar</div>
+      <div id="sampleDecision" class="hint" style="color:var(--amber); font-weight:600;">Matches filters — Accepting in 1 s</div>
+      <button class="btn-primary" style="margin-top:12px; padding:9px; font-size:13px;" onclick="simulateOrder()">Test Sample Order</button>
+    </div>
+
+    <div class="card">
+      <div class="label-cap">ACTIVE FILTERS</div>
+      <div style="font-weight:700; margin-bottom:6px;">Rapido Captain <span style="color:var(--amber); font-weight:500;">— Priority App</span></div>
+      <div class="kv-grid">
+        <div id="sumFare">Fare: ₹80+</div>
+        <div id="sumPickup">Pickup: 0–3 km</div>
+        <div id="sumDelay">Delay: 1 s</div>
+        <div id="sumAreas">Go areas: 5</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label-cap">APPS</div>
+      <div class="app-row">
+        <span>Rapido Captain</span>
+        <label class="switch"><input type="checkbox" id="app-rapido" checked onchange="saveApps()"><span class="slider"></span></label>
+      </div>
+      <div class="app-row">
+        <span>Ola Partner</span>
+        <label class="switch"><input type="checkbox" id="app-ola" checked onchange="saveApps()"><span class="slider"></span></label>
+      </div>
+      <div class="app-row">
+        <span>Porter</span>
+        <label class="switch"><input type="checkbox" id="app-porter" checked onchange="saveApps()"><span class="slider"></span></label>
+      </div>
+      <div class="app-row">
+        <span>Uber Driver</span>
+        <label class="switch"><input type="checkbox" id="app-uber" checked onchange="saveApps()"><span class="slider"></span></label>
+      </div>
+    </div>
+  </section>
+
+  <section id="screen-filters" class="screen">
+    <div class="title">Order Filters</div>
+    <div class="subtitle">Minimum amount or above is accepted; below minimum is skipped.</div>
+
+    <div class="card">
+      <div class="label-cap">FARE (₹)</div>
+      <div class="row-2">
+        <div>
+          <label class="field-label">Minimum</label>
+          <input id="minFare" type="number" value="80" min="0" />
+        </div>
+        <div>
+          <label class="field-label">Maximum (empty = No limit)</label>
+          <input id="maxFare" type="number" placeholder="No limit" min="0" />
+        </div>
+      </div>
+      <div class="hint">Example: 80 means ₹80 and above are accepted; below ₹80 is skipped.</div>
+    </div>
+
+    <div class="card">
+      <div class="label-cap">PICKUP DISTANCE (KM)</div>
+      <div class="row-2">
+        <div>
+          <label class="field-label">Minimum</label>
+          <input id="minPickup" type="number" step="0.1" value="0" min="0" />
+        </div>
+        <div>
+          <label class="field-label">Maximum</label>
+          <input id="maxPickup" type="number" step="0.1" value="3" min="0" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label-cap">DROP DISTANCE (KM)</div>
+      <div class="row-2">
+        <div>
+          <label class="field-label">Minimum</label>
+          <input id="minDrop" type="number" step="0.1" value="0" min="0" />
+        </div>
+        <div>
+          <label class="field-label">Maximum (empty = No limit)</label>
+          <input id="maxDrop" type="number" step="0.1" placeholder="No limit" min="0" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label-cap">ACCEPT AFTER (SECONDS)</div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span style="font-size:18px; font-weight:800; color:var(--amber);" id="delayLabel">1 s</span>
+        <span class="hint" style="margin:0;">0–10 seconds</span>
+      </div>
+      <input id="acceptDelay" type="range" min="0" max="10" step="1" value="1" style="width:100%; accent-color:var(--amber);" oninput="updateDelayLabel()" />
+    </div>
+
+    <button class="btn-primary" onclick="saveFilters()">Save filters</button>
+  </section>
+
+  <section id="screen-areas" class="screen">
+    <div class="title">Go Areas</div>
+    <div class="subtitle">When ON, only orders in your listed areas are accepted; others are skipped.</div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <div style="font-weight:700;">Only my areas</div>
+          <div class="hint" style="margin:2px 0 0;">Orders outside these areas are skipped</div>
+        </div>
+        <label class="switch">
+          <input id="onlyMyAreas" type="checkbox" checked onchange="renderAreas()" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label-cap">ADD AREA</div>
+      <div class="add-row">
+        <input id="areaInput" type="text" placeholder="Type area name (one line each)" onkeydown="if(event.key==='Enter') addArea()" />
+        <button class="btn-add" onclick="addArea()">Add</button>
+      </div>
+      <div class="hint">Add as many areas as you want, one line each.</div>
+    </div>
+
+    <div class="card">
+      <div class="label-cap" id="areasCountLabel">YOUR AREAS · 5 areas</div>
+      <div id="areaList"></div>
+    </div>
+
+    <button class="btn-primary" onclick="saveAreas()">Save areas</button>
+  </section>
+
+  <section id="screen-orders" class="screen">
+    <div class="title">Orders Log</div>
+    <div class="subtitle">Recent filter checks (Accepted vs Skipped)</div>
+    <div class="card" id="ordersLog">
+      <div class="hint">Tap "Test Sample Order" on Home to see live decisions.</div>
+    </div>
+  </section>
+
+  <nav class="nav">
+    <button id="nav-home" class="active" onclick="switchTab('home')"><span>🏠</span><span>Home</span></button>
+    <button id="nav-filters" onclick="switchTab('filters')"><span>🎛️</span><span>Filters</span></button>
+    <button id="nav-areas" onclick="switchTab('areas')"><span>📍</span><span>Areas</span></button>
+    <button id="nav-orders" onclick="switchTab('orders')"><span>📋</span><span>Orders</span></button>
+  </nav>
+
+  <script>
+    const defaultState = {
+      autoAccept: true,
+      apps: { rapido: true, ola: true, porter: true, uber: true },
+      filters: { minFare: 80, maxFare: null, minPickup: 0, maxPickup: 3, minDrop: 0, maxDrop: null, acceptDelay: 1 },
+      onlyMyAreas: true,
+      areas: [
+        { name: "Anna Nagar", enabled: true },
+        { name: "T. Nagar", enabled: true },
+        { name: "Velachery", enabled: true },
+        { name: "Adyar", enabled: true },
+        { name: "Tambaram", enabled: true }
+      ],
+      logs: []
+    };
+
+    let state = JSON.parse(localStorage.getItem("ridefilter_state")) || defaultState;
+
+    function persist() {
+      localStorage.setItem("ridefilter_state", JSON.stringify(state));
+      if (window.AndroidBridge && window.AndroidBridge.syncConfig) {
+        window.AndroidBridge.syncConfig(JSON.stringify(state));
+      }
+      refreshSummary();
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      setTimeout(() => { t.style.display = "none"; }, 1600);
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+      document.querySelectorAll(".nav button").forEach(b => b.classList.remove("active"));
+      document.getElementById("screen-" + tab).classList.add("active");
+      document.getElementById("nav-" + tab).classList.add("active");
+      if (tab === "areas") renderAreas();
+      if (tab === "orders") renderLogs();
+    }
+
+    function toggleAutoAccept() {
+      state.autoAccept = document.getElementById("autoAcceptToggle").checked;
+      document.getElementById("statusPill").textContent = state.autoAccept
+        ? "Running — watching for orders"
+        : "Paused — auto accept is OFF";
+      persist();
+    }
+
+    function saveApps() {
+      state.apps = {
+        rapido: document.getElementById("app-rapido").checked,
+        ola: document.getElementById("app-ola").checked,
+        porter: document.getElementById("app-porter").checked,
+        uber: document.getElementById("app-uber").checked
+      };
+      persist();
+      showToast("Apps updated");
+    }
+
+    function updateDelayLabel() {
+      document.getElementById("delayLabel").textContent = document.getElementById("acceptDelay").value + " s";
+    }
+
+    function saveFilters() {
+      const minFareVal = parseFloat(document.getElementById("minFare").value);
+      const maxFareRaw = document.getElementById("maxFare").value;
+      const minPickupVal = parseFloat(document.getElementById("minPickup").value);
+      const maxPickupRaw = document.getElementById("maxPickup").value;
+      const minDropVal = parseFloat(document.getElementById("minDrop").value);
+      const maxDropRaw = document.getElementById("maxDrop").value;
+      const acceptDelayVal = parseInt(document.getElementById("acceptDelay").value, 10);
+
+      state.filters = {
+        minFare: isNaN(minFareVal) ? 0 : minFareVal,
+        maxFare: maxFareRaw === "" ? null : parseFloat(maxFareRaw),
+        minPickup: isNaN(minPickupVal) ? 0 : minPickupVal,
+        maxPickup: maxPickupRaw === "" ? null : parseFloat(maxPickupRaw),
+        minDrop: isNaN(minDropVal) ? 0 : minDropVal,
+        maxDrop: maxDropRaw === "" ? null : parseFloat(maxDropRaw),
+        acceptDelay: isNaN(acceptDelayVal) ? 1 : acceptDelayVal
+      };
+      persist();
+      showToast("Filters saved");
+    }
+
+    function addArea() {
+      const input = document.getElementById("areaInput");
+      const lines = input.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if (!lines.length) return;
+      lines.forEach(name => state.areas.push({ name, enabled: true }));
+      input.value = "";
+      renderAreas();
+    }
+
+    function toggleArea(idx) {
+      state.areas[idx].enabled = !state.areas[idx].enabled;
+      renderAreas();
+    }
+
+    function deleteArea(idx) {
+      state.areas.splice(idx, 1);
+      renderAreas();
+    }
+
+    function saveAreas() {
+      state.onlyMyAreas = document.getElementById("onlyMyAreas").checked;
+      persist();
+      showToast("Go Areas saved");
+    }
+
+    function renderAreas() {
+      document.getElementById("onlyMyAreas").checked = state.onlyMyAreas;
+      document.getElementById("areasCountLabel").textContent = `YOUR AREAS · ${state.areas.length} areas`;
+      const container = document.getElementById("areaList");
+      if (!state.areas.length) {
+        container.innerHTML = `<div class="hint">No areas added yet.</div>`;
+        return;
+      }
+      container.innerHTML = state.areas.map((a, i) => `
+        <div class="area-row">
+          <div class="area-left">
+            <span style="color:var(--muted); width:22px;">${i + 1}.</span>
+            <input type="checkbox" ${a.enabled ? "checked" : ""} onchange="toggleArea(${i})" style="width:18px; height:18px; accent-color:var(--amber);" />
+            <span>${a.name}</span>
+          </div>
+          <button class="del-btn" onclick="deleteArea(${i})">✕</button>
+        </div>
+      `).join("");
+    }
+
+    function evaluateOrder(order) {
+      if (!state.autoAccept) return { accept: false, reason: "Auto Accept is OFF" };
+      if (!state.apps.rapido && order.app === "Rapido Captain") return { accept: false, reason: "Rapido Captain is OFF" };
+      const f = state.filters;
+      if (f.minFare !== null && order.fare < f.minFare) return { accept: false, reason: `Fare ₹${order.fare} < min ₹${f.minFare}` };
+      if (f.maxFare !== null && order.fare > f.maxFare) return { accept: false, reason: `Fare ₹${order.fare} > max ₹${f.maxFare}` };
+      if (f.minPickup !== null && order.pickup < f.minPickup) return { accept: false, reason: `Pickup ${order.pickup} km < min` };
+      if (f.maxPickup !== null && order.pickup > f.maxPickup) return { accept: false, reason: `Pickup ${order.pickup} km > max` };
+      if (f.minDrop !== null && order.drop < f.minDrop) return { accept: false, reason: `Drop ${order.drop} km < min` };
+      if (f.maxDrop !== null && order.drop > f.maxDrop) return { accept: false, reason: `Drop ${order.drop} km > max` };
+      if (state.onlyMyAreas) {
+        const activeList = state.areas.filter(x => x.enabled).map(x => x.name.toLowerCase());
+        const ok = activeList.some(n => order.area.toLowerCase().includes(n));
+        if (!ok) return { accept: false, reason: `"${order.area}" not in Go Areas` };
+      }
+      return { accept: true, reason: `Matches filters — Accepting in ${f.acceptDelay} s` };
+    }
+
+    const samples = [
+      { app: "Rapido Captain", fare: 95, pickup: 1.2, drop: 4.8, area: "Anna Nagar" },
+      { app: "Rapido Captain", fare: 65, pickup: 1.0, drop: 3.0, area: "T. Nagar" },
+      { app: "Rapido Captain", fare: 110, pickup: 2.1, drop: 6.4, area: "Guindy" }
+    ];
+    let sampleIdx = 0;
+
+    function simulateOrder() {
+      const o = samples[sampleIdx % samples.length];
+      sampleIdx++;
+      const res = evaluateOrder(o);
+      document.getElementById("sampleFare").textContent = "₹" + o.fare;
+      document.getElementById("sampleMeta").textContent = `${o.app} · Pickup ${o.pickup} km · Drop ${o.drop} km · ${o.area}`;
+      document.getElementById("sampleDecision").textContent = res.accept ? "ACCEPT: " + res.reason : "SKIP: " + res.reason;
+      state.logs.unshift({ time: new Date().toLocaleTimeString(), order: o, res });
+      state.logs = state.logs.slice(0, 20);
+      persist();
+    }
+
+    function renderLogs() {
+      const box = document.getElementById("ordersLog");
+      if (!state.logs.length) {
+        box.innerHTML = `<div class="hint">No orders tested yet.</div>`;
+        return;
+      }
+      box.innerHTML = state.logs.map(item => `
+        <div class="area-row" style="flex-direction:column; align-items:flex-start; gap:4px;">
+          <div style="font-weight:700; color:${item.res.accept ? "var(--amber)" : "#b5b3a8"};">
+            ${item.res.accept ? "ACCEPTED" : "SKIPPED"} · ₹${item.order.fare} · ${item.order.area}
+          </div>
+          <div class="hint" style="margin:0;">${item.res.reason} (${item.time})</div>
+        </div>
+      `).join("");
+    }
+
+    function refreshSummary() {
+      const f = state.filters;
+      document.getElementById("autoAcceptToggle").checked = state.autoAccept;
+      document.getElementById("minFare").value = f.minFare ?? "";
+      document.getElementById("maxFare").value = f.maxFare ?? "";
+      document.getElementById("minPickup").value = f.minPickup ?? "";
+      document.getElementById("maxPickup").value = f.maxPickup ?? "";
+      document.getElementById("minDrop").value = f.minDrop ?? "";
+      document.getElementById("maxDrop").value = f.maxDrop ?? "";
+      document.getElementById("acceptDelay").value = f.acceptDelay ?? 1;
+      updateDelayLabel();
+
+      document.getElementById("app-rapido").checked = state.apps.rapido;
+      document.getElementById("app-ola").checked = state.apps.ola;
+      document.getElementById("app-porter").checked = state.apps.porter;
+      document.getElementById("app-uber").checked = state.apps.uber;
+
+      document.getElementById("sumFare").textContent = `Fare: ₹${f.minFare}+` + (f.maxFare ? `–₹${f.maxFare}` : "");
+      document.getElementById("sumPickup").textContent = `Pickup: ${f.minPickup}–${f.maxPickup ?? "∞"} km`;
+      document.getElementById("sumDelay").textContent = `Delay: ${f.acceptDelay} s`;
+      document.getElementById("sumAreas").textContent = `Go areas: ${state.onlyMyAreas ? state.areas.filter(a=>a.enabled).length : "All"}`;
+    }
+
+    refreshSummary();
+    renderAreas();
+  </script>
+</body>
+</html>
