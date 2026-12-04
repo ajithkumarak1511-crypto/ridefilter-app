@@ -1,7 +1,11 @@
 package com.ridefilter.app;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
 import android.content.SharedPreferences;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
@@ -16,8 +20,12 @@ import java.util.regex.Pattern;
 public class RideFilterAccessibilityService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastAcceptTimestamp = 0;
+    private long lastStatusSaveTime = 0;
 
-    private void recordEvent(String msg) {
+    private void recordEvent(String msg, boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastStatusSaveTime < 1500)) return;
+        lastStatusSaveTime = now;
         SharedPreferences prefs = getSharedPreferences("RideFilterPrefs", MODE_PRIVATE);
         prefs.edit().putString("last_event", msg).apply();
     }
@@ -25,13 +33,15 @@ public class RideFilterAccessibilityService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        recordEvent("Accessibility Service connected and watching ride apps.");
+        recordEvent("CONNECTED: Watching ride cards (Accept / Accept in Xs).", true);
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || event.getPackageName() == null) return;
-        String pkg = event.getPackageName().toString();
+        String pkg = event.getPackageName().toString().toLowerCase();
+        if (pkg.equals(getPackageName().toLowerCase())) return;
+
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
 
@@ -39,13 +49,13 @@ public class RideFilterAccessibilityService extends AccessibilityService {
             SharedPreferences prefs = getSharedPreferences("RideFilterPrefs", MODE_PRIVATE);
             String raw = prefs.getString("config_json", null);
             if (raw == null) {
-                recordEvent("Open RideFilter app once and save settings.");
+                recordEvent("Open RideFilter app once to save filters.", true);
                 return;
             }
 
             JSONObject cfg = new JSONObject(raw);
-            if (!cfg.optBoolean("autoAccept", false)) {
-                recordEvent("Auto Accept is OFF (" + pkg + ")");
+            if (!cfg.optBoolean("autoAccept", true)) {
+                recordEvent("PAUSED: Auto Accept is OFF", false);
                 return;
             }
 
@@ -58,32 +68,34 @@ public class RideFilterAccessibilityService extends AccessibilityService {
             }
 
             List<String> texts = new ArrayList<>();
-            AccessibilityNodeInfo acceptBtn = findAcceptButtonAndCollectTexts(root, texts);
-            if (acceptBtn == null) return;
+            AccessibilityNodeInfo acceptNode = findAcceptNodeAndCollectTexts(root, texts);
+            if (acceptNode == null) return;
 
-            String joined = android.text.TextUtils.join(" ", texts);
-            double fare = extractFare(joined);
+            String joined = android.text.TextUtils.join(" | ", texts);
+            double fare = extractMainFare(joined);
             double[] kms = extractDistances(joined);
 
-            JSONObject filters = cfg.getJSONObject("filters");
-            double minFare = filters.optDouble("minFare", 80);
+            JSONObject filters = cfg.optJSONObject("filters");
+            if (filters == null) filters = new JSONObject();
+
+            double minFare = filters.optDouble("minFare", 80.0);
             double maxFare = filters.isNull("maxFare") ? Double.MAX_VALUE : filters.optDouble("maxFare", Double.MAX_VALUE);
-            double minPickup = filters.optDouble("minPickup", 0);
+            double minPickup = filters.optDouble("minPickup", 0.0);
             double maxPickup = filters.isNull("maxPickup") ? Double.MAX_VALUE : filters.optDouble("maxPickup", Double.MAX_VALUE);
-            double minDrop = filters.optDouble("minDrop", 0);
+            double minDrop = filters.optDouble("minDrop", 0.0);
             double maxDrop = filters.isNull("maxDrop") ? Double.MAX_VALUE : filters.optDouble("maxDrop", Double.MAX_VALUE);
             int delaySec = filters.optInt("acceptDelay", 1);
 
             if (fare > 0 && (fare < minFare || fare > maxFare)) {
-                recordEvent("SKIP fare ₹" + fare + " (min ₹" + minFare + ")");
+                recordEvent("SKIPPED ₹" + fare + " (need ₹" + minFare + "+)", false);
                 return;
             }
             if (kms[0] >= 0 && (kms[0] < minPickup || kms[0] > maxPickup)) {
-                recordEvent("SKIP pickup " + kms[0] + "km");
+                recordEvent("SKIPPED pickup " + kms[0] + " km", false);
                 return;
             }
             if (kms[1] >= 0 && (kms[1] < minDrop || kms[1] > maxDrop)) {
-                recordEvent("SKIP drop " + kms[1] + "km");
+                recordEvent("SKIPPED drop " + kms[1] + " km", false);
                 return;
             }
 
@@ -93,8 +105,8 @@ public class RideFilterAccessibilityService extends AccessibilityService {
                 String lowerText = joined.toLowerCase();
                 if (areas != null) {
                     for (int i = 0; i < areas.length(); i++) {
-                        JSONObject a = areas.getJSONObject(i);
-                        if (a.optBoolean("enabled", true)) {
+                        JSONObject a = areas.optJSONObject(i);
+                        if (a != null && a.optBoolean("enabled", true)) {
                             String name = a.optString("name", "").trim().toLowerCase();
                             if (!name.isEmpty() && lowerText.contains(name)) {
                                 matchedArea = true;
@@ -104,69 +116,105 @@ public class RideFilterAccessibilityService extends AccessibilityService {
                     }
                 }
                 if (!matchedArea) {
-                    recordEvent("SKIP area not in Go Areas");
+                    recordEvent("SKIPPED: Area not in Go Areas", false);
                     return;
                 }
             }
 
             long now = System.currentTimeMillis();
-            if (now - lastAcceptTimestamp < 4000) return;
+            if (now - lastAcceptTimestamp < 3500) return;
             lastAcceptTimestamp = now;
 
-            recordEvent("ACCEPT order ₹" + fare + " in " + delaySec + "s");
-            final AccessibilityNodeInfo target = acceptBtn;
-            handler.postDelayed(() -> performClickOnNode(target), delaySec * 1000L);
-        } catch (Exception ignored) {
+            Rect bounds = new Rect();
+            acceptNode.getBoundsInScreen(bounds);
+
+            recordEvent("MATCHED ₹" + (fare > 0 ? fare : "?") + " -> Accepting in " + delaySec + "s", true);
+            handler.postDelayed(() -> triggerClick(acceptNode, bounds), delaySec * 1000L);
+        } catch (Exception e) {
+            recordEvent("ERR: " + e.getMessage(), true);
         }
     }
 
-    private AccessibilityNodeInfo findAcceptButtonAndCollectTexts(AccessibilityNodeInfo node, List<String> texts) {
+    private AccessibilityNodeInfo findAcceptNodeAndCollectTexts(AccessibilityNodeInfo node, List<String> texts) {
         if (node == null) return null;
-        AccessibilityNodeInfo foundBtn = null;
-        if (node.getText() != null) {
-            String t = node.getText().toString().trim();
-            if (!t.isEmpty()) {
-                texts.add(t);
-                String low = t.toLowerCase();
-                if (low.equals("accept") || low.equals("accept ride") || low.equals("accept order") || low.contains("accept")) {
-                    foundBtn = node;
-                }
+        AccessibilityNodeInfo found = null;
+
+        CharSequence txt = node.getText();
+        CharSequence desc = node.getContentDescription();
+        String combined = ((txt != null ? txt.toString() : "") + " " + (desc != null ? desc.toString() : "")).trim();
+
+        if (!combined.isEmpty()) {
+            texts.add(combined);
+            String low = combined.toLowerCase();
+            if (low.equals("accept") || low.startsWith("accept ") || low.contains("accept")) {
+                found = node;
             }
         }
+
         for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo childRes = findAcceptButtonAndCollectTexts(node.getChild(i), texts);
-            if (childRes != null && foundBtn == null) {
-                foundBtn = childRes;
+            AccessibilityNodeInfo child = node.getChild(i);
+            AccessibilityNodeInfo childFound = findAcceptNodeAndCollectTexts(child, texts);
+            if (childFound != null && found == null) {
+                found = childFound;
             }
         }
-        return foundBtn;
+        return found;
     }
 
-    private void performClickOnNode(AccessibilityNodeInfo node) {
+    private void triggerClick(AccessibilityNodeInfo node, Rect bounds) {
+        boolean clicked = false;
         AccessibilityNodeInfo curr = node;
         while (curr != null) {
             if (curr.isClickable()) {
-                curr.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                return;
+                clicked = curr.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                if (clicked) break;
             }
             curr = curr.getParent();
         }
+
+        if (!clicked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && bounds != null && !bounds.isEmpty()) {
+            float cx = bounds.exactCenterX();
+            float cy = bounds.exactCenterY();
+            Path path = new Path();
+            path.moveTo(cx, cy);
+            GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 80);
+            GestureDescription.Builder builder = new GestureDescription.Builder();
+            builder.addStroke(stroke);
+            dispatchGesture(builder.build(), null, null);
+            recordEvent("TAPPED at (" + (int) cx + ", " + (int) cy + ")", true);
+        } else if (clicked) {
+            recordEvent("CLICKED Accept!", true);
+        } else {
+            recordEvent("CLICK FAILED", true);
+        }
     }
 
-    private double extractFare(String text) {
-        Matcher m = Pattern.compile("(?:₹|Rs\\.?|INR)\\s*(\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE).matcher(text);
-        if (m.find()) return Double.parseDouble(m.group(1));
+    private double extractMainFare(String text) {
+        Matcher m = Pattern.compile("₹\\s*(\\d+(?:\\.\\d+)?)(?!\\s*/\\s*km)", Pattern.CASE_INSENSITIVE).matcher(text);
+        if (m.find()) {
+            try { return Double.parseDouble(m.group(1)); } catch (Exception ignored) {}
+        }
+        Matcher m2 = Pattern.compile("(?:₹|Rs\\.?|INR)\\s*(\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE).matcher(text);
+        if (m2.find()) {
+            try { return Double.parseDouble(m2.group(1)); } catch (Exception ignored) {}
+        }
         return -1;
     }
 
     private double[] extractDistances(String text) {
         Matcher m = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*km", Pattern.CASE_INSENSITIVE).matcher(text);
         double pickup = -1, drop = -1;
-        if (m.find()) pickup = Double.parseDouble(m.group(1));
-        if (m.find()) drop = Double.parseDouble(m.group(1));
+        if (m.find()) {
+            try { pickup = Double.parseDouble(m.group(1)); } catch (Exception ignored) {}
+        }
+        if (m.find()) {
+            try { drop = Double.parseDouble(m.group(1)); } catch (Exception ignored) {}
+        }
         return new double[]{pickup, drop};
     }
 
     @Override
-    public void onInterrupt() {}
+    public void onInterrupt() {
+        recordEvent("Service interrupted", true);
+    }
 }
