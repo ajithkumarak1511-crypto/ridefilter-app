@@ -264,6 +264,13 @@ public class MainActivity extends Activity {
         permCard.addView(accBadgeView);
         permCard.addView(lastEventView);
         permCard.addView(accActionBtn);
+        Button testBtn = new Button(this);
+        testBtn.setText("Test Ride Card (₹95 · Anna Nagar)");
+        testBtn.setAllCaps(false);
+        testBtn.setTextColor(AMBER);
+        testBtn.setBackgroundColor(AMBER_BG);
+        testBtn.setOnClickListener(v -> startActivity(new Intent(this, TestOrderActivity.class)));
+        permCard.addView(testBtn);
         contentContainer.addView(permCard);
 
         JSONObject f = state.optJSONObject("filters");
