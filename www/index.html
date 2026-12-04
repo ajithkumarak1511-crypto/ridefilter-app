@@ -30,7 +30,7 @@
     .slider:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
     input:checked + .slider { background: var(--amber); }
     input:checked + .slider:before { transform: translateX(20px); background: #121212; }
-    .status-pill { background: var(--amber-dark); color: var(--amber); border: 1px solid #6d5316; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; display: inline-block; margin-bottom: 16px; }
+    .status-pill { background: var(--amber-dark); color: var(--amber); border: 1px solid #6d5316; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; display: inline-block; margin-bottom: 14px; }
     .card { background: var(--card); border: 1px solid var(--card-border); border-radius: 14px; padding: 14px; margin-bottom: 14px; }
     .card-highlight { border-color: var(--amber); }
     .label-cap { font-size: 11px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; margin-bottom: 8px; font-weight: 700; }
@@ -45,6 +45,10 @@
     .btn-primary {
       width: 100%; background: var(--amber); color: #121212; border: none;
       border-radius: 12px; padding: 13px; font-size: 15px; font-weight: 800; cursor: pointer; margin-top: 6px;
+    }
+    .btn-secondary {
+      width: 100%; background: #262520; color: var(--amber); border: 1px solid #6d5316;
+      border-radius: 10px; padding: 10px; font-size: 13px; font-weight: 700; cursor: pointer; margin-top: 10px;
     }
     .btn-add {
       background: var(--amber); color: #121212; border: none; border-radius: 10px;
@@ -93,8 +97,15 @@
 
     <div id="statusPill" class="status-pill">Running — watching for orders</div>
 
+    <div class="card">
+      <div class="label-cap">ACCESSIBILITY SERVICE PERMISSION</div>
+      <div id="accStatusText" style="font-size:14px; font-weight:600;">Checking permission...</div>
+      <div id="nativeLastEvent" class="hint">Waiting for ride screen events...</div>
+      <button class="btn-secondary" onclick="openAccessibility()">Open Accessibility Settings</button>
+    </div>
+
     <div class="card card-highlight">
-      <div class="label-cap">INCOMING ORDER</div>
+      <div class="label-cap">INCOMING ORDER SIMULATOR</div>
       <div class="fare-big" id="sampleFare">₹95</div>
       <div id="sampleMeta" style="font-size:14px; color:#d8d7cf;">Pickup 1.2 km · Drop 4.8 km · Anna Nagar</div>
       <div id="sampleDecision" class="hint" style="color:var(--amber); font-weight:600;">Matches filters — Accepting in 1 s</div>
@@ -194,16 +205,16 @@
 
   <section id="screen-areas" class="screen">
     <div class="title">Go Areas</div>
-    <div class="subtitle">When ON, only orders in your listed areas are accepted; others are skipped.</div>
+    <div class="subtitle">OFF = accept all areas · ON = accept only your listed areas.</div>
 
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <div>
           <div style="font-weight:700;">Only my areas</div>
-          <div class="hint" style="margin:2px 0 0;">Orders outside these areas are skipped</div>
+          <div class="hint" id="onlyAreasHint" style="margin:2px 0 0;">ON: only listed areas accepted</div>
         </div>
         <label class="switch">
-          <input id="onlyMyAreas" type="checkbox" checked onchange="renderAreas()" />
+          <input id="onlyMyAreas" type="checkbox" checked onchange="onOnlyMyAreasChange()" />
           <span class="slider"></span>
         </label>
       </div>
@@ -246,7 +257,7 @@
       autoAccept: true,
       apps: { rapido: true, ola: true, porter: true, uber: true },
       filters: { minFare: 80, maxFare: null, minPickup: 0, maxPickup: 3, minDrop: 0, maxDrop: null, acceptDelay: 1 },
-      onlyMyAreas: true,
+      onlyMyAreas: false,
       areas: [
         { name: "Anna Nagar", enabled: true },
         { name: "T. Nagar", enabled: true },
@@ -259,13 +270,39 @@
 
     let state = JSON.parse(localStorage.getItem("ridefilter_state")) || defaultState;
 
-    function persist() {
-      localStorage.setItem("ridefilter_state", JSON.stringify(state));
+    function syncToAndroid() {
       if (window.AndroidBridge && window.AndroidBridge.syncConfig) {
         window.AndroidBridge.syncConfig(JSON.stringify(state));
       }
+    }
+
+    function persist() {
+      localStorage.setItem("ridefilter_state", JSON.stringify(state));
+      syncToAndroid();
       refreshSummary();
     }
+
+    function openAccessibility() {
+      if (window.AndroidBridge && window.AndroidBridge.openAccessibilitySettings) {
+        window.AndroidBridge.openAccessibilitySettings();
+      } else {
+        showToast("Available inside installed RideFilter APK");
+      }
+    }
+
+    window.onNativeStatus = function(isEnabled, lastEvent) {
+      const el = document.getElementById("accStatusText");
+      const ev = document.getElementById("nativeLastEvent");
+      if (isEnabled) {
+        el.textContent = "Enabled — RideFilter can watch ride screens";
+        el.style.color = "var(--amber)";
+      } else {
+        el.textContent = "Disabled — Tap button below to turn ON";
+        el.style.color = "#ff7b72";
+      }
+      if (ev && lastEvent) ev.textContent = lastEvent;
+      syncToAndroid();
+    };
 
     function showToast(msg) {
       const t = document.getElementById("toast");
@@ -328,6 +365,21 @@
       showToast("Filters saved");
     }
 
+    function onOnlyMyAreasChange() {
+      state.onlyMyAreas = document.getElementById("onlyMyAreas").checked;
+      updateAreasHint();
+      persist();
+    }
+
+    function updateAreasHint() {
+      const hint = document.getElementById("onlyAreasHint");
+      if (hint) {
+        hint.textContent = state.onlyMyAreas
+          ? "ON: only listed areas accepted"
+          : "OFF: all areas allowed (other filters apply)";
+      }
+    }
+
     function addArea() {
       const input = document.getElementById("areaInput");
       const lines = input.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -335,16 +387,19 @@
       lines.forEach(name => state.areas.push({ name, enabled: true }));
       input.value = "";
       renderAreas();
+      persist();
     }
 
     function toggleArea(idx) {
       state.areas[idx].enabled = !state.areas[idx].enabled;
       renderAreas();
+      persist();
     }
 
     function deleteArea(idx) {
       state.areas.splice(idx, 1);
       renderAreas();
+      persist();
     }
 
     function saveAreas() {
@@ -354,7 +409,8 @@
     }
 
     function renderAreas() {
-      document.getElementById("onlyMyAreas").checked = state.onlyMyAreas;
+      document.getElementById("onlyMyAreas").checked = !!state.onlyMyAreas;
+      updateAreasHint();
       document.getElementById("areasCountLabel").textContent = `YOUR AREAS · ${state.areas.length} areas`;
       const container = document.getElementById("areaList");
       if (!state.areas.length) {
@@ -428,7 +484,10 @@
 
     function refreshSummary() {
       const f = state.filters;
-      document.getElementById("autoAcceptToggle").checked = state.autoAccept;
+      document.getElementById("autoAcceptToggle").checked = !!state.autoAccept;
+      document.getElementById("statusPill").textContent = state.autoAccept
+        ? "Running — watching for orders"
+        : "Paused — auto accept is OFF";
       document.getElementById("minFare").value = f.minFare ?? "";
       document.getElementById("maxFare").value = f.maxFare ?? "";
       document.getElementById("minPickup").value = f.minPickup ?? "";
@@ -438,10 +497,10 @@
       document.getElementById("acceptDelay").value = f.acceptDelay ?? 1;
       updateDelayLabel();
 
-      document.getElementById("app-rapido").checked = state.apps.rapido;
-      document.getElementById("app-ola").checked = state.apps.ola;
-      document.getElementById("app-porter").checked = state.apps.porter;
-      document.getElementById("app-uber").checked = state.apps.uber;
+      document.getElementById("app-rapido").checked = !!state.apps.rapido;
+      document.getElementById("app-ola").checked = !!state.apps.ola;
+      document.getElementById("app-porter").checked = !!state.apps.porter;
+      document.getElementById("app-uber").checked = !!state.apps.uber;
 
       document.getElementById("sumFare").textContent = `Fare: ₹${f.minFare}+` + (f.maxFare ? `–₹${f.maxFare}` : "");
       document.getElementById("sumPickup").textContent = `Pickup: ${f.minPickup}–${f.maxPickup ?? "∞"} km`;
@@ -449,8 +508,10 @@
       document.getElementById("sumAreas").textContent = `Go areas: ${state.onlyMyAreas ? state.areas.filter(a=>a.enabled).length : "All"}`;
     }
 
+    cp www/index.html android/app/src/main/assets/www/index.html
     refreshSummary();
     renderAreas();
+    syncToAndroid();
   </script>
 </body>
 </html>

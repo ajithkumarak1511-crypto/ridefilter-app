@@ -17,6 +17,17 @@ public class RideFilterAccessibilityService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastAcceptTimestamp = 0;
 
+    private void recordEvent(String msg) {
+        SharedPreferences prefs = getSharedPreferences("RideFilterPrefs", MODE_PRIVATE);
+        prefs.edit().putString("last_event", msg).apply();
+    }
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        recordEvent("Accessibility Service connected and watching ride apps.");
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || event.getPackageName() == null) return;
@@ -27,10 +38,16 @@ public class RideFilterAccessibilityService extends AccessibilityService {
         try {
             SharedPreferences prefs = getSharedPreferences("RideFilterPrefs", MODE_PRIVATE);
             String raw = prefs.getString("config_json", null);
-            if (raw == null) return;
+            if (raw == null) {
+                recordEvent("Open RideFilter app once and save settings.");
+                return;
+            }
 
             JSONObject cfg = new JSONObject(raw);
-            if (!cfg.optBoolean("autoAccept", false)) return;
+            if (!cfg.optBoolean("autoAccept", false)) {
+                recordEvent("Auto Accept is OFF (" + pkg + ")");
+                return;
+            }
 
             JSONObject apps = cfg.optJSONObject("apps");
             if (apps != null) {
@@ -57,9 +74,18 @@ public class RideFilterAccessibilityService extends AccessibilityService {
             double maxDrop = filters.isNull("maxDrop") ? Double.MAX_VALUE : filters.optDouble("maxDrop", Double.MAX_VALUE);
             int delaySec = filters.optInt("acceptDelay", 1);
 
-            if (fare > 0 && (fare < minFare || fare > maxFare)) return;
-            if (kms[0] >= 0 && (kms[0] < minPickup || kms[0] > maxPickup)) return;
-            if (kms[1] >= 0 && (kms[1] < minDrop || kms[1] > maxDrop)) return;
+            if (fare > 0 && (fare < minFare || fare > maxFare)) {
+                recordEvent("SKIP fare ₹" + fare + " (min ₹" + minFare + ")");
+                return;
+            }
+            if (kms[0] >= 0 && (kms[0] < minPickup || kms[0] > maxPickup)) {
+                recordEvent("SKIP pickup " + kms[0] + "km");
+                return;
+            }
+            if (kms[1] >= 0 && (kms[1] < minDrop || kms[1] > maxDrop)) {
+                recordEvent("SKIP drop " + kms[1] + "km");
+                return;
+            }
 
             if (cfg.optBoolean("onlyMyAreas", false)) {
                 JSONArray areas = cfg.optJSONArray("areas");
@@ -77,13 +103,17 @@ public class RideFilterAccessibilityService extends AccessibilityService {
                         }
                     }
                 }
-                if (!matchedArea) return;
+                if (!matchedArea) {
+                    recordEvent("SKIP area not in Go Areas");
+                    return;
+                }
             }
 
             long now = System.currentTimeMillis();
-            if (now - lastAcceptTimestamp < 5000) return;
+            if (now - lastAcceptTimestamp < 4000) return;
             lastAcceptTimestamp = now;
 
+            recordEvent("ACCEPT order ₹" + fare + " in " + delaySec + "s");
             final AccessibilityNodeInfo target = acceptBtn;
             handler.postDelayed(() -> performClickOnNode(target), delaySec * 1000L);
         } catch (Exception ignored) {
